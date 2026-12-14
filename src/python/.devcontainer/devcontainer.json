@@ -75,11 +75,12 @@
   "workspaceFolder": "/workspace",
 
   // Runs on the HOST before the container is created. Only job: make sure the
-  // peon-ping bind source exists, because podman refuses to start when a bind
-  // source is missing and not every machine has peon-ping installed. An empty
-  // directory is harmless -- post-create.sh checks for an executable peon.sh
-  // before wiring anything up.
-  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.claude/hooks/peon-ping\"",
+  // read-only bind sources exist, because podman refuses to start when a bind
+  // source is missing and not every machine has peon-ping or shared agent config.
+  // An empty directory is harmless -- post-create.sh checks for an executable
+  // peon.sh before wiring anything up, and an empty ~/.config/agents just means
+  // no shared instructions or skills.
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.claude/hooks/peon-ping\" \"${localEnv:HOME}/.config/agents\"",
 
   // Everything except the workspace is either a named volume (podman's own
   // storage, not a host path) or read-only. devcontainer-isolation enforces this
@@ -101,7 +102,12 @@
     "source=uv-${devcontainerId},target=/home/vscode/.local/share/uv,type=volume",
     "source=hatch-${devcontainerId},target=/home/vscode/.local/share/hatch,type=volume",
     "source=history-${devcontainerId},target=/commandhistory,type=volume",
-    "source=${localEnv:HOME}/.claude/hooks/peon-ping,target=/opt/peon-ping,type=bind,readonly"
+    "source=${localEnv:HOME}/.claude/hooks/peon-ping,target=/opt/peon-ping,type=bind,readonly",
+    // Personal, harness-agnostic agent config: AGENTS.md and skills/<name>/SKILL.md.
+    // Read-only so an agent cannot rewrite the instructions every other container
+    // and the host will load next. ~/.agents is where Copilot CLI already looks for
+    // personal skills; post-create.sh links Claude Code to the same files.
+    "source=${localEnv:HOME}/.config/agents,target=/home/vscode/.agents,type=bind,readonly"
   ],
 
   "containerEnv": {
@@ -119,6 +125,11 @@
     // Tells Claude Code it is inside a sandboxed container, which is what makes
     // bypassPermissions available at all. Sessions still start in auto mode.
     "IS_SANDBOX": "1",
+
+    // Copilot CLI reads no user-level AGENTS.md by default (only
+    // ~/.copilot/copilot-instructions.md), but loads AGENTS.md from every directory
+    // listed here. Skills need nothing: ~/.agents/skills is a default location.
+    "COPILOT_CUSTOM_INSTRUCTIONS_DIRS": "/home/vscode/.agents",
 
     // Default interpreter for a project that pins nothing.
     "UV_PYTHON": "${templateOption:pythonVersion}",

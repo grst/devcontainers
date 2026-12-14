@@ -243,6 +243,31 @@ With the firewall on, `api.githubcopilot.com` is in the base allowlist and
 behind a rotating pool, so those ranges are what actually keep it reachable, and they
 cover the feature-flag endpoint too.
 
+## Shared agent instructions and skills
+
+The host's `~/.config/agents` is bind-mounted **read-only** at `~/.agents` in every
+container. It holds one harness-agnostic copy of your personal agent config:
+
+```
+~/.config/agents/
+  AGENTS.md                  # personal instructions, loaded in every repo
+  skills/<name>/SKILL.md     # Agent Skills format
+```
+
+| | Claude Code | Copilot CLI |
+| --- | --- | --- |
+| `AGENTS.md` | `~/.claude/CLAUDE.md` → `~/.agents/AGENTS.md` (symlink, `post-create.sh`) | `COPILOT_CUSTOM_INSTRUCTIONS_DIRS=~/.agents` (`devcontainer.json`) |
+| `skills/` | `~/.claude/skills` → `~/.agents/skills` (symlink, `post-create.sh`) | read natively from `~/.agents/skills` |
+
+It is read-only so an agent cannot rewrite instructions that every later session,
+in any container and on the host, will follow. Edit on the host; a new session
+picks the change up without a rebuild. `initializeCommand` creates the directory
+if it is missing, and an empty one is fine.
+
+A `CLAUDE.md` or `skills/` you created by hand in the container's config volume is
+left alone rather than replaced by the link; `post-create.sh` says so when that
+happens.
+
 ## Secrets: KeePassXC on the host, environment variables into the container
 
 Nothing sensitive is mounted, so credentials arrive as environment variables that

@@ -43,3 +43,8 @@
 # read-only: a writable bind here would let an agent in bypass mode edit hook
 # scripts that the *host* then executes.
 /opt/peon-ping                ro
+
+# Shared agent instructions and skills (host ~/.config/agents). Read-only so an
+# agent cannot plant instructions that every later session -- in any container,
+# and on the host -- would follow.
+~/.agents                     ro
