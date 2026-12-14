@@ -116,16 +116,18 @@ if touch /workspace/.write-probe 2>/dev/null; then
 else
     bad "/workspace is not writable by $(id -un) -- it is owned by uid $(stat -c %u /workspace)"
 fi
-if [ -e /opt/peon-ping ]; then
-    if touch /opt/peon-ping/.write-probe 2>/dev/null; then
-        rm -f /opt/peon-ping/.write-probe
-        bad '/opt/peon-ping is writable -- it must be mounted readonly'
+for ro_bind in /opt/peon-ping "$HOME/.agents"; do
+    if [ -e "$ro_bind" ]; then
+        if touch "$ro_bind/.write-probe" 2>/dev/null; then
+            rm -f "$ro_bind/.write-probe"
+            bad "$ro_bind is writable -- it must be mounted readonly"
+        else
+            ok "$ro_bind is read-only"
+        fi
     else
-        ok '/opt/peon-ping is read-only'
+        skip "$ro_bind is not mounted"
     fi
-else
-    skip '/opt/peon-ping is not mounted'
-fi
+done
 
 # Is the outer container rootless? An identity uid_map means a rootful runtime --
 # docker, which is what CI has -- and several things below are then either

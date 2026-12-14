@@ -129,6 +129,44 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Shared agent instructions and skills
+# ---------------------------------------------------------------------------
+# The host's ~/.config/agents is mounted read-only at ~/.agents: one personal
+# AGENTS.md and one skills/ directory for every harness. Copilot CLI is already
+# wired up by then (~/.agents/skills is one of its defaults, and AGENTS.md comes in
+# via COPILOT_CUSTOM_INSTRUCTIONS_DIRS in devcontainer.json). Claude Code knows
+# neither location, so its config volume gets symlinks. Links rather than copies, so
+# an edit on the host shows up in the next session without a rebuild.
+echo '==> Linking shared agent instructions and skills from ~/.agents'
+AGENTS_DIR="$HOME/.agents"
+
+# link_shared <target> <link>
+# Never replaces a real file or directory: one that exists was made in here by hand,
+# and it lives in the config volume, so it survives rebuilds and deleting it would
+# lose work. Replacing an existing link keeps the step idempotent.
+link_shared() {
+    local target="$1" link="$2"
+    if [ -e "$link" ] && [ ! -L "$link" ]; then
+        echo "    $link already exists and is not a link; leaving it alone"
+        return
+    fi
+    ln -sfn "$target" "$link"
+    echo "    $link -> $target"
+}
+
+if [ -d "$AGENTS_DIR" ]; then
+    link_shared "$AGENTS_DIR/AGENTS.md" "$CLAUDE_DIR/CLAUDE.md"
+    link_shared "$AGENTS_DIR/skills" "$CLAUDE_DIR/skills"
+    # Both CLIs expect skills/<name>/SKILL.md. A plain file here shows up in neither
+    # one, and nothing else reports it.
+    if [ -e "$AGENTS_DIR/skills" ] && [ ! -d "$AGENTS_DIR/skills" ]; then
+        echo "    !! $AGENTS_DIR/skills is not a directory; no skills will load from it" >&2
+    fi
+else
+    echo "    $AGENTS_DIR is not mounted; skipping"
+fi
+
+# ---------------------------------------------------------------------------
 # peon-ping
 # ---------------------------------------------------------------------------
 # Hooks run inside the container; sound and desktop notifications happen on the
