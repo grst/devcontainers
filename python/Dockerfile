@@ -95,6 +95,7 @@ ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 # ---------------------------------------------------------------------------
 # Not the archive's `yq`, which is the unrelated Python kislyuk/yq with a
 # different CLI.
+# renovate: datasource=github-releases depName=mikefarah/yq
 ARG YQ_VERSION=v4.53.3
 RUN curl -fsSL -o /usr/local/bin/yq \
         "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
@@ -104,6 +105,7 @@ RUN curl -fsSL -o /usr/local/bin/yq \
 # ---------------------------------------------------------------------------
 # rga (ripgrep-all): ripgrep across PDFs, docx, sqlite, zip, ...
 # ---------------------------------------------------------------------------
+# renovate: datasource=github-releases depName=phiresky/ripgrep-all
 ARG RGA_VERSION=v0.10.10
 RUN set -eux; \
     tmp="$(mktemp -d)"; \
@@ -133,9 +135,10 @@ RUN mkdir -p /etc/apt/keyrings \
 # From the official tarball rather than the node devcontainer feature: the feature
 # would run on every container create in every consuming repo, while this is a
 # layer they pull once.
-ARG NODE_VERSION=v24.18.0
+# renovate: datasource=node-version depName=node
+ARG NODE_VERSION=24.18.0
 RUN set -eux; \
-    curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz" \
+    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
         | tar -xJ -C /usr/local --strip-components=1 \
             --exclude CHANGELOG.md --exclude LICENSE --exclude README.md; \
     node --version; \
@@ -149,7 +152,9 @@ RUN set -eux; \
 #
 # Copilot CLI resolves a platform-specific package (copilot-linux-x64) as an
 # optional dependency, which is another reason this image is amd64 only.
+# renovate: datasource=npm depName=@anthropic-ai/claude-code
 ARG CLAUDE_CODE_VERSION=2.1.281
+# renovate: datasource=npm depName=@github/copilot
 ARG COPILOT_CLI_VERSION=1.0.83
 RUN npm install -g --no-fund --no-audit \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
@@ -166,6 +171,7 @@ RUN npm install -g --no-fund --no-audit \
 # extra named stage -- and either way it makes the build depend on a second registry
 # to deliver two static binaries. This is also how yq and rga are installed above,
 # so pinned binaries follow one pattern rather than two.
+# renovate: datasource=github-releases depName=astral-sh/uv
 ARG UV_VERSION=0.11.33
 RUN set -eux; \
     tmp="$(mktemp -d)"; \

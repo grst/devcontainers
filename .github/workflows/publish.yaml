@@ -23,11 +23,25 @@ name: publish
 # doc-only merge is cheap, since the image layers come from the gha cache. The cost of a
 # filter is a main commit whose dev tag does not exist, which is exactly the kind of
 # thing you only discover while trying to use it.
+#
+# The weekly schedule exists for what is *not* pinned. Every downloaded version is an
+# ARG that Renovate bumps through a pull request, but the apt layers (the base
+# packages, gh, chrome, podman) take whatever the archive serves at build time -- and
+# with the gha layer cache they keep serving the first build's answer until a
+# Dockerfile change above them invalidates it. A scheduled run rebuilds without the
+# cache, so security updates land within a week even when nothing in the repo moved.
 on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Rebuild the image from scratch, as the weekly schedule does
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-${{ github.ref }}
@@ -35,12 +49,30 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
+  # The template steps are skipped on a rebuild: no template changed, and the image
+  # tags they point at are the ones being refreshed in place.
+  REBUILD: ${{ github.event_name == 'schedule' || inputs.rebuild == true }}
 
 permissions:
   contents: read
 
 jobs:
+  # The full test suite, gating every publish. A push to main was already tested in
+  # its pull request, but a scheduled rebuild produces an image nobody has run yet.
+  #
+  # On a rebuild this builds without the cache and writes the result back to it, so
+  # the build below finds every layer cached and pushes exactly what was tested. Were
+  # the cache evicted in between, it would rebuild -- minutes apart, from the same
+  # commit, which is the same thing the schedule does anyway.
+  test:
+    uses: ./.github/workflows/test.yaml
+    with:
+      no_cache: ${{ github.event_name == 'schedule' || inputs.rebuild == true }}
+    permissions:
+      contents: read
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -62,9 +94,13 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/devcontainers/python
+          # A rebuild moves `latest` and re-points `sha-<commit>` at new content: that
+          # tag means "the newest build of this commit", not one fixed digest. The
+          # dated tag is what makes each rebuild addressable after the fact.
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
+            type=raw,value=build-{{date 'YYYYMMDD'}},enable=${{ github.event_name == 'schedule' || inputs.rebuild == true }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
@@ -93,14 +129,17 @@ jobs:
       #   version 0.1.0            -> 0, 0.1, 0.1.0, latest
       #   version 0.0.0-main.abc12 -> 0, 0.0, 0.0.0-main.abc12, latest
       - uses: actions/setup-node@v7
+        if: ${{ env.REBUILD != 'true' }}
         with:
           node-version: lts/*
 
       - run: npm install -g @devcontainers/cli
+        if: ${{ env.REBUILD != 'true' }}
 
       # The same script test.yaml dry-runs against a throwaway registry on every pull
       # request, so this step cannot break in a way a PR would not have caught.
       - name: Stamp the template version from the ref
+        if: ${{ env.REBUILD != 'true' }}
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -112,6 +151,7 @@ jobs:
       # (a prerelease, below every release) usually will not get it. Pin an explicit tag
       # when applying -- the summary printed here lists exactly what was published.
       - name: Publish templates
+        if: ${{ env.REBUILD != 'true' }}
         env:
           # The CLI authenticates to ghcr from the docker config written by
           # docker/login-action above; GITHUB_TOKEN covers the path where it asks for a

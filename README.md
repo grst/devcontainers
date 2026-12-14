@@ -509,8 +509,12 @@ template with id `python` to `ghcr.io/grst/devcontainers/python`, which is where
 *image* lives, so the publish workflow uses the CLI's `--namespace` to put templates
 under `ghcr.io/grst/devcontainer-templates/` instead.
 
-Every downloaded version is an `ARG`: `grep -n '^ARG .*VERSION' python/Dockerfile`
-lists everything that needs bumping. The image is amd64-only.
+Every downloaded version is an `ARG` with a `# renovate:` comment above it naming its
+datasource. [Renovate](https://docs.renovatebot.com/) (`renovate.json`) uses those
+comments to open bump PRs, and it handles the `FROM` line and the Actions versions
+too. Releases have to be 7 days old first (`minimumReleaseAge`), and nothing
+automerges. A new pinned download needs the same comment, or Renovate never sees it.
+`PYTHON_VERSIONS` is the exception and is bumped by hand. The image is amd64-only.
 
 ## Publishing
 
@@ -522,6 +526,16 @@ publishing them on separate triggers is what let them drift.
 | --- | --- | --- |
 | push to `main` | `latest`, `sha-<short>` | `0.0.0-main.g<short>`, `0.0`, `0` |
 | tag `v0.1.0` | `0.1.0`, `0.1`, `0`, `latest` | `0.1.0`, `0.1`, `0`, and `latest` if it is the greatest version published |
+| weekly schedule, or dispatch with `rebuild` | `latest`, `sha-<short>`, `build-YYYYMMDD` | — |
+
+Every publish runs the whole of `test.yaml` first and pushes only if it passes.
+
+The weekly rebuild is for what Renovate cannot see. The apt packages are unpinned, and
+with the layer cache they would stay at the first build's versions until a Dockerfile
+change invalidated them. The rebuild skips the cache, so Ubuntu, `gh`, chrome and
+podman updates land within a week. It re-points `latest` and `sha-<short>` at the new
+build, so `sha-` means "the newest build of that commit". Use `build-YYYYMMDD` or a
+digest to pin one exact image.
 
 **Pin an explicit template tag; do not rely on `latest`.** The `devcontainer` CLI
 decides that tag itself, and only moves it onto the greatest version already published —

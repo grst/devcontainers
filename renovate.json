@@ -1,0 +1,31 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Pinned downloads in the Dockerfile, each annotated with a `# renovate:` comment on the line above its ARG",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( versioning=(?<versioning>\\S+))?\\s+ARG \\w+_VERSION=(?<currentValue>\\S+)"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Agent CLIs move together in one PR; never automerged",
+      "matchPackageNames": ["@anthropic-ai/claude-code", "@github/copilot"],
+      "groupName": "agent CLIs",
+      "automerge": false
+    },
+    {
+      "description": "GitHub Actions bumps in one monthly PR, as dependabot did",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "schedule": ["before 6am on the first day of the month"]
+    }
+  ]
+}
