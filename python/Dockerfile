@@ -153,9 +153,9 @@ RUN set -eux; \
 # Copilot CLI resolves a platform-specific package (copilot-linux-x64) as an
 # optional dependency, which is another reason this image is amd64 only.
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.281
+ARG CLAUDE_CODE_VERSION=2.1.337
 # renovate: datasource=npm depName=@github/copilot
-ARG COPILOT_CLI_VERSION=1.0.83
+ARG COPILOT_CLI_VERSION=1.0.121
 RUN npm install -g --no-fund --no-audit \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@github/copilot@${COPILOT_CLI_VERSION}" \
