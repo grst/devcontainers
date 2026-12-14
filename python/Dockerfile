@@ -136,7 +136,7 @@ RUN mkdir -p /etc/apt/keyrings \
 # would run on every container create in every consuming repo, while this is a
 # layer they pull once.
 # renovate: datasource=node-version depName=node
-ARG NODE_VERSION=24.18.0
+ARG NODE_VERSION=24.24.0
 RUN set -eux; \
     curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
         | tar -xJ -C /usr/local --strip-components=1 \
