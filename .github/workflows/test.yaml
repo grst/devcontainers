@@ -8,9 +8,20 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # publish.yaml calls this before it pushes anything, so a scheduled rebuild -- which
+  # has no pull request to have tested it -- is gated on the same suite.
+  workflow_call:
+    inputs:
+      no_cache:
+        description: Build without the layer cache, so the unpinned apt layers refresh
+        type: boolean
+        default: false
 
+# github.workflow is the *caller's* name when this runs via workflow_call, so a call
+# from publish.yaml gets its own group rather than cancelling (or being cancelled by)
+# this workflow's own push run on the same ref.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -42,11 +53,16 @@ jobs:
           ls -l /dev/net/tun /dev/fuse
 
       # load: true, because everything below runs it with `docker run`.
+      #
+      # no_cache is only ever set by publish.yaml's scheduled rebuild. The cache is
+      # still *written*, which is how the publish job that follows pushes the layers
+      # tested here rather than building its own.
       - uses: docker/build-push-action@v7
         with:
           context: python
           load: true
           tags: dc-python:test
+          no-cache: ${{ inputs.no_cache == true }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
