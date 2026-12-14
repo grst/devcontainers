@@ -96,7 +96,7 @@ ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 # Not the archive's `yq`, which is the unrelated Python kislyuk/yq with a
 # different CLI.
 # renovate: datasource=github-releases depName=mikefarah/yq
-ARG YQ_VERSION=v4.53.3
+ARG YQ_VERSION=v4.54.3
 RUN curl -fsSL -o /usr/local/bin/yq \
         "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
     && chmod 0755 /usr/local/bin/yq \
