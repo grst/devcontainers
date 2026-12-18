@@ -97,7 +97,7 @@ jobs:
       # Also uncovered for the same reason: in a rootful container CAP_SYS_ADMIN is
       # real host privilege, so the containment probes would be testing the opposite
       # of what ships. They skip too. The nested path end to end is exercised under
-      # rootless podman on a host -- see the README.
+      # rootless podman on a host -- see AGENTS.md.
       - name: Smoke test (firewall off)
         run: |
           docker run --rm \

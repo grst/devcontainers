@@ -3,7 +3,7 @@
 # This is a deliberately reduced version of the host config: the parts that make
 # a shell pleasant (vi mode, fzf, big shared history, decent completion) without
 # anything that assumes Arch, X11, a desktop session, conda, or access to the
-# host's credentials. See ../../README.md for what was dropped and why.
+# host's credentials. See ../../AGENTS.md for what was dropped and why.
 #
 # Installed to both /etc/skel/.zshrc and ~/.zshrc by the Dockerfile.
 
