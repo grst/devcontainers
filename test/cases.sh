@@ -8,8 +8,8 @@
 #
 # Run by test.yaml, and runnable by hand against a locally built image. Defaults to
 # docker because that is what the runners have and nothing here is podman-specific;
-# the podman-only parts (up.sh, --userns=keep-id) are exercised on the host, see the
-# README.
+# the podman-only parts (up.sh, --userns=keep-id) are exercised on the host, see
+# AGENTS.md.
 set -uo pipefail
 
 IMAGE="${1:?usage: cases.sh <image>}"

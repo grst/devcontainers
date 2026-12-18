@@ -355,7 +355,7 @@ if podman info >/dev/null 2>&1; then
         # arithmetic -- has been exercised. Starting a container cannot be: pasta fails
         # with `Failed to pivot_root() into empty tmpfs: Operation not permitted`, and
         # so does crun even with --network=host. This is the one part that needs a
-        # rootless outer container, and the README says where it is exercised instead.
+        # rootless outer container, and AGENTS.md says where it is exercised instead.
         skip 'nested run, build and egress (pivot_root needs CAP_SYS_ADMIN effective, so a rootless outer container)'
     elif podman pull -q "$nested_image" >/dev/null 2>&1; then
         # Reported in full, and with a follow-up probe, rather than as one line:

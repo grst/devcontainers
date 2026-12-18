@@ -1,7 +1,7 @@
 # Aliases available in the dev container.
 #
 # Sourced from zshrc. Only the host aliases that make sense in a container are
-# here; see ../../README.md for the omissions.
+# here; see ../../AGENTS.md for the omissions.
 #
 # Note what is NOT here: the host's `cp -iv`, `mv -iv`, `rm -v`, `ln -v`. The -i
 # flags make those commands block on stdin, which stalls any non-interactive
