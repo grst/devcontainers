@@ -10,6 +10,14 @@ set -euo pipefail
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 mkdir -p "$CLAUDE_DIR"
 
+# Single-UID rootless podman (no /etc/subuid) runs as UID 0 in a user namespace
+# whose /proc/self/setgroups is "deny", which makes `sudo` fail with EPERM even
+# though we are already UID 0. Skip sudo when already root so this script stays
+# identical across the multi-UID and single-UID templates.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+
 # write_json <file> <jq filter> [jq args...]
 # Merges into the file rather than replacing it, so re-running is idempotent and
 # hand edits survive.
@@ -187,13 +195,13 @@ if [ "${DEVCONTAINER_PEON:-off}" = 'on' ] && [ -x "${CLAUDE_PEON_DIR:-/nonexiste
     # The relay lives on the host's loopback, reachable via pasta's mapped address.
     # Without this fragment, firewall=on blocks the bridge.
     echo '169.254.1.1   # peon-ping relay on the host loopback (via pasta map-host-loopback)' \
-        | sudo tee /etc/devcontainer/firewall-allowlist.d/10-peon.txt >/dev/null
+        | as_root tee /etc/devcontainer/firewall-allowlist.d/10-peon.txt >/dev/null
 elif [ "${DEVCONTAINER_PEON:-off}" = 'on' ]; then
     echo '==> peonPing=on but /opt/peon-ping/peon.sh is not executable; skipping hooks'
-    sudo rm -f /etc/devcontainer/firewall-allowlist.d/10-peon.txt
+    as_root rm -f /etc/devcontainer/firewall-allowlist.d/10-peon.txt
 else
     echo '==> peon-ping disabled (peonPing=off)'
-    sudo rm -f /etc/devcontainer/firewall-allowlist.d/10-peon.txt
+    as_root rm -f /etc/devcontainer/firewall-allowlist.d/10-peon.txt
 fi
 
 # ---------------------------------------------------------------------------

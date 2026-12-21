@@ -39,6 +39,22 @@ devcontainer templates apply \
 claude                # starts in auto mode
 ```
 
+On a host running **rootless podman without subordinate UID/GID mapping** (no entries
+in `/etc/subuid` / `/etc/subgid`, so `podman info` shows a `size: 1` UID mapping), use
+the `python-single-uid` template instead:
+
+```bash
+devcontainer templates apply \
+  -t ghcr.io/grst/devcontainer-templates/python-single-uid:0.0 \
+  -a '{"firewall":"on"}'
+```
+
+It uses the same image, stays 100% rootless on the host (container UID `0` maps
+directly to your host UID), and keeps the same isolation check and egress firewall,
+without nested podman. Pulling multi-UID images on such a host requires
+`ignore_chown_errors = "true"` under `[storage.options.overlay]` in
+`~/.config/containers/storage.conf`.
+
 The first time you run `claude`, log in. The login is kept in a volume that belongs to
 this one container, so it survives rebuilds.
 

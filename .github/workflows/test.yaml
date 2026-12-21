@@ -124,6 +124,20 @@ jobs:
             dc-python:test \
             bash -c '/usr/local/bin/devcontainer-claude-auth && sudo -E /usr/local/bin/devcontainer-isolation && sudo -E /usr/local/bin/devcontainer-firewall && bash smoke.sh'
 
+      # Exercises the single-uid template's container-root path: /root/.zshrc,
+      # devcontainer-isolation expanding ~ to /root without sudo, devcontainer-firewall
+      # without sudo, and $HOME-relative uv/hatch paths. Runs after the vscode steps so
+      # any files written to /workspace/.venv do not affect uid 1000.
+      - name: Smoke test (root / single-uid path, firewall on)
+        run: |
+          docker run --rm --user root \
+            --cap-add=NET_ADMIN --cap-add=NET_RAW \
+            -e DEVCONTAINER_FIREWALL=on -e DEVCONTAINER_CLAUDE_AUTH=login \
+            -e CLAUDE_CONFIG_DIR=/root/.claude \
+            -v "${PWD}/test/python:/workspace" \
+            dc-python:test \
+            bash -c '/usr/local/bin/devcontainer-claude-auth && /usr/local/bin/devcontainer-isolation && /usr/local/bin/devcontainer-firewall && bash smoke.sh'
+
       # devcontainer-firewall verifies its own rules and refuses to report success
       # otherwise, but it can only probe a family the container actually has, so on a
       # runner without global IPv6 the v6 half goes untested. Read the chain directly
@@ -190,6 +204,15 @@ jobs:
           echo "checked ${n} template scripts"
           exit "$rc"
 
+      # up.sh, host-secrets.sh and post-create.sh are identical across python and
+      # python-single-uid. Enforce parity so a fix in one never drifts out of the other.
+      - name: Shared template scripts match across variants
+        run: |
+          for f in up.sh host-secrets.sh post-create.sh; do
+            diff -u "src/python/.devcontainer/${f}" "src/python-single-uid/.devcontainer/${f}"
+          done
+          echo 'ok: shared scripts are identical across python and python-single-uid'
+
       # Catch a malformed devcontainer-template.json or an option that no longer matches
       # what devcontainer.json references. `version` is deliberately not checked: the
       # publish workflow overwrites it from the ref, so whatever is in the file is a
@@ -241,48 +264,71 @@ jobs:
           bash .github/scripts/stamp-templates.sh
           devcontainer templates publish --registry localhost:5000 --namespace dct ./src \
             | tee publish-summary.json
-          jq -e 'to_entries | length > 0' publish-summary.json >/dev/null
+          jq -e 'has("python") and has("python-single-uid")' publish-summary.json >/dev/null
           echo "version=$(jq -r '.python.version' publish-summary.json)" >> "$GITHUB_OUTPUT"
 
-      - name: A consumer can apply it
+      - name: A consumer can apply each template
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/consumer"
-          cd "$RUNNER_TEMP/consumer"
-          git init -q .
-          devcontainer templates apply --workspace-folder . \
-            -t localhost:5000/dct/python:${{ steps.publish.outputs.version }} \
-            -a '{"firewall":"on"}'
+          for tmpl in python python-single-uid; do
+            echo "== ${tmpl}"
+            dir="$RUNNER_TEMP/consumer-${tmpl}"
+            mkdir -p "$dir"
+            (
+              cd "$dir"
+              git init -q .
+              devcontainer templates apply --workspace-folder . \
+                -t "localhost:5000/dct/${tmpl}:${{ steps.publish.outputs.version }}" \
+                -a '{"firewall":"on"}'
 
-          for f in devcontainer.json up.sh host-secrets.sh post-create.sh; do
-            [ -f ".devcontainer/${f}" ] || { echo "::error::${f} missing after apply"; exit 1; }
+              for f in devcontainer.json up.sh host-secrets.sh post-create.sh; do
+                [ -f ".devcontainer/${f}" ] || { echo "::error::${tmpl}: ${f} missing after apply"; exit 1; }
+              done
+
+              # Assert the exec bit on the consumer side too, where it is what actually
+              # matters -- see the mode check above for what losing it silently did.
+              for f in up.sh host-secrets.sh post-create.sh; do
+                [ -x ".devcontainer/${f}" ] || { echo "::error::${tmpl}: .devcontainer/${f} is not executable after apply"; exit 1; }
+              done
+
+              if grep -rn '\${templateOption:' .devcontainer/; then
+                echo "::error::${tmpl}: an unsubstituted templateOption survived apply"
+                exit 1
+              fi
+              grep -q '"DEVCONTAINER_FIREWALL": "on"' .devcontainer/devcontainer.json \
+                || { echo "::error::${tmpl}: firewall=on did not reach containerEnv"; exit 1; }
+
+              # claudeAuth was not passed, so this also pins the other half of the CLI's
+              # option handling from the firewall case below: an option that *declares* a
+              # default really is substituted with it, rather than left empty.
+              grep -q '"DEVCONTAINER_CLAUDE_AUTH": "login"' .devcontainer/devcontainer.json \
+                || { echo "::error::${tmpl}: claudeAuth did not default to login in containerEnv"; exit 1; }
+
+              # The rename is the whole enforcement mechanism behind claudeAuth=login: a
+              # plain ANTHROPIC_API_KEY on the host must not be able to reach the container.
+              grep -q '"ANTHROPIC_API_KEY": "${localEnv:DEVCONTAINER_ANTHROPIC_API_KEY}"' \
+                .devcontainer/devcontainer.json \
+                || { echo "::error::${tmpl}: remoteEnv no longer reads DEVCONTAINER_ANTHROPIC_API_KEY"; exit 1; }
+
+              if [ "$tmpl" = 'python-single-uid' ]; then
+                grep -q '"containerUser": "root"' .devcontainer/devcontainer.json \
+                  || { echo '::error::python-single-uid must set containerUser to root'; exit 1; }
+                grep -q '"remoteUser": "root"' .devcontainer/devcontainer.json \
+                  || { echo '::error::python-single-uid must set remoteUser to root'; exit 1; }
+                for forbidden in '"--userns=keep-id"' '"--cap-add=SYS_ADMIN"' '"--security-opt=unmask=/proc/\*"' '"--device=/dev/net/tun"' '"--device=/dev/fuse"'; do
+                  if grep -qE "$forbidden" .devcontainer/devcontainer.json; then
+                    echo "::error::python-single-uid must not contain runArg ${forbidden}"
+                    exit 1
+                  fi
+                done
+                if grep -E '"postStartCommand".*sudo' .devcontainer/devcontainer.json; then
+                  echo '::error::python-single-uid postStartCommand must not invoke sudo'
+                  exit 1
+                fi
+              fi
+            )
+            echo "ok: ${tmpl} applied cleanly, substituted and executable"
           done
-
-          # Assert the exec bit on the consumer side too, where it is what actually
-          # matters -- see the mode check above for what losing it silently did.
-          for f in up.sh host-secrets.sh post-create.sh; do
-            [ -x ".devcontainer/${f}" ] || { echo "::error::.devcontainer/${f} is not executable after apply"; exit 1; }
-          done
-
-          if grep -rn '\${templateOption:' .devcontainer/; then
-            echo '::error::an unsubstituted templateOption survived apply'
-            exit 1
-          fi
-          grep -q '"DEVCONTAINER_FIREWALL": "on"' .devcontainer/devcontainer.json \
-            || { echo '::error::firewall=on did not reach containerEnv'; exit 1; }
-
-          # claudeAuth was not passed, so this also pins the other half of the CLI's
-          # option handling from the firewall case below: an option that *declares* a
-          # default really is substituted with it, rather than left empty.
-          grep -q '"DEVCONTAINER_CLAUDE_AUTH": "login"' .devcontainer/devcontainer.json \
-            || { echo '::error::claudeAuth did not default to login in containerEnv'; exit 1; }
-
-          # The rename is the whole enforcement mechanism behind claudeAuth=login: a
-          # plain ANTHROPIC_API_KEY on the host must not be able to reach the container.
-          grep -q '"ANTHROPIC_API_KEY": "${localEnv:DEVCONTAINER_ANTHROPIC_API_KEY}"' \
-            .devcontainer/devcontainer.json \
-            || { echo '::error::remoteEnv no longer reads DEVCONTAINER_ANTHROPIC_API_KEY'; exit 1; }
-          echo 'ok: applied template is complete, substituted and executable'
 
       # Pins what the CLI really does with a mandatory option, which is weaker than it
       # looks: with -a omitted it does NOT refuse, it substitutes an empty string and
@@ -292,14 +338,19 @@ jobs:
       - name: Omitting the firewall option leaves it empty rather than defaulted
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/consumer-noopt"
-          cd "$RUNNER_TEMP/consumer-noopt"
-          git init -q .
-          devcontainer templates apply --workspace-folder . \
-            -t localhost:5000/dct/python:${{ steps.publish.outputs.version }}
-          grep -q '"DEVCONTAINER_FIREWALL": ""' .devcontainer/devcontainer.json \
-            || { echo '::error::expected an empty DEVCONTAINER_FIREWALL; CLI behaviour changed'; exit 1; }
-          echo 'ok: unset option lands empty, and the runtime gate rejects that'
+          for tmpl in python python-single-uid; do
+            dir="$RUNNER_TEMP/consumer-noopt-${tmpl}"
+            mkdir -p "$dir"
+            (
+              cd "$dir"
+              git init -q .
+              devcontainer templates apply --workspace-folder . \
+                -t "localhost:5000/dct/${tmpl}:${{ steps.publish.outputs.version }}"
+              grep -q '"DEVCONTAINER_FIREWALL": ""' .devcontainer/devcontainer.json \
+                || { echo "::error::${tmpl}: expected an empty DEVCONTAINER_FIREWALL; CLI behaviour changed"; exit 1; }
+            )
+          done
+          echo 'ok: unset option lands empty in all templates, and the runtime gate rejects that'
 
   lint:
     runs-on: ubuntu-latest
