@@ -14,7 +14,8 @@ equally usable from a terminal and from VS Code.
 | Artifact | Source | Contents |
 | --- | --- | --- |
 | `ghcr.io/grst/devcontainers/python` | `python/` | zsh + dotfiles, CLI tools, Claude Code, GitHub Copilot CLI, the firewall and isolation checks, uv + hatch, Python 3.14, ruff, prek, headless Chrome, rootless podman. |
-| `ghcr.io/grst/devcontainer-templates/python` | `src/python/` | The Template that generates a repo's `.devcontainer/`. |
+| `ghcr.io/grst/devcontainer-templates/python` | `src/python/` | The Template for multi-UID rootless podman (`--userns=keep-id`, `vscode`, nested podman). |
+| `ghcr.io/grst/devcontainer-templates/python-single-uid` | `src/python-single-uid/` | The Template for single-UID rootless podman hosts without `/etc/subuid` mapping (container `root` mapped directly to the host user; no nested podman). |
 
 ## Where to look
 
@@ -25,8 +26,8 @@ equally usable from a terminal and from VS Code.
 | Allowed mounts | `python/etc/mount-allowlist.txt` | Logic lives in `python/bin/devcontainer-isolation`; add a negative case to `test/cases.sh`. |
 | Claude auth gate | `python/bin/devcontainer-claude-auth` | Add a case to `test/cases.sh`. |
 | Shell behaviour | `python/dotfiles/*` (undotted; dotted by the Dockerfile) | `smoke.sh` checks they parse and that `^R` is bound. |
-| Generated `.devcontainer/` | `src/python/.devcontainer/*` | New `${templateOption:…}` must be declared in `src/python/devcontainer-template.json`; scripts must stay mode `100755`. |
-| Template options | `src/python/devcontainer-template.json` | Document the option in this file and in `README.md`. |
+| Generated `.devcontainer/` | `src/python/.devcontainer/*` and `src/python-single-uid/.devcontainer/*` | New `${templateOption:…}` must be declared in both `devcontainer-template.json` files; scripts must stay mode `100755`, and `up.sh`, `host-secrets.sh`, `post-create.sh` must stay byte-identical across both templates (CI enforces both). |
+| Template options | `src/python/devcontainer-template.json`, `src/python-single-uid/devcontainer-template.json` | Document the option in this file and in `README.md`. |
 | Publishing / tags | `.github/workflows/publish.yaml`, `.github/scripts/stamp-templates.sh` | See [publishing](#publishing). |
 | Status line | `python/bin/statusline.sh` | One copy, installed into the image. |
 
@@ -490,6 +491,36 @@ That socket talks to the container's own rootless podman, so it is not what
 `devcontainer-isolation` refuses — which is a socket from *outside*, reaching the
 host's runtime. The check tells the two apart by which filesystem the socket is on.
 
+## Single-UID rootless podman (`python-single-uid`)
+
+On hosts that run rootless podman without subordinate UID/GID mapping (empty
+`/etc/subuid` and `/etc/subgid`, so `podman info --format '{{json .Host.IDMappings}}'`
+reports `size: 1`), only container UID `0` exists and `--userns=keep-id` cannot be used.
+Apply `ghcr.io/grst/devcontainer-templates/python-single-uid` instead of `python`:
+
+```bash
+devcontainer templates apply \
+  -t ghcr.io/grst/devcontainer-templates/python-single-uid:0.0 \
+  -a '{"firewall":"on"}'
+```
+
+It uses the same `ghcr.io/grst/devcontainers/python` image and keeps the same isolation
+contract and egress firewall:
+
+- **Still 100% rootless on the host.** Container UID `0` maps directly to your
+  unprivileged host UID/GID, so `/workspace` files keep your ownership, read-only binds
+  stay locked `ro`, and non-namespaced host sysctls remain unwritable.
+- **No nested podman.** Subordinate UIDs are required for nested user namespaces, so
+  `--cap-add=SYS_ADMIN`, `--security-opt=unmask=/proc/*`, `--device=/dev/net/tun`,
+  `--device=/dev/fuse`, and the `containers` volume are omitted.
+- **No `sudo`.** A single-UID user namespace sets `/proc/self/setgroups` to `deny`, so
+  `sudo` fails with `EPERM` on `setgroups()`. `postStartCommand` and `post-create.sh`
+  invoke commands directly as UID `0`. If you ever install apt packages at runtime,
+  pass `-o APT::Sandbox::User=root` so apt does not attempt to drop to `_apt`.
+- **Host storage prerequisite.** Extracting multi-UID image layers with a single mapped
+  UID requires `ignore_chown_errors = "true"` under `[storage.options.overlay]` in
+  `~/.config/containers/storage.conf`.
+
 ## peon-ping
 
 Claude Code hooks run *inside* the container, but sound and desktop notifications
@@ -586,9 +617,10 @@ before launching, or use `up.sh`.
 ## Repository layout
 
 ```
-python/       the image: Dockerfile, dotfiles/ (undotted), bin/, etc/
-src/python/   the devcontainer Template (spec layout)
-test/         cases.sh (gate + isolation cases), python/ (fixture repo + smoke.sh)
+python/                 the image: Dockerfile, dotfiles/ (undotted), bin/, etc/
+src/python/             the devcontainer Template for multi-UID rootless podman
+src/python-single-uid/  the devcontainer Template for single-UID rootless podman
+test/                   cases.sh (gate + isolation cases), python/ (fixture repo + smoke.sh)
 ```
 
 Registry namespaces are split on purpose. `devcontainers/action` would publish a

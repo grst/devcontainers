@@ -268,15 +268,19 @@ RUN set -eux; \
 # privileges this container does not have, and the container is already the
 # isolation boundary. `chromium` is a symlink to it, since that is the name most
 # snippets use.
+#
+# PLAYWRIGHT_BROWSERS_PATH and UV_CACHE_DIR are deliberately left unset rather than
+# hardcoded under /home/${USERNAME}: both tools default to $HOME/.cache/... on
+# Linux, so leaving them unset lets this image run as either `vscode` (multi-UID
+# rootless podman) or `root` (single-UID rootless podman) and land on the mounted
+# .cache volume either way.
 ENV CHROME_PATH=/usr/bin/google-chrome \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome \
-    PLAYWRIGHT_BROWSERS_PATH=/home/${USERNAME}/.cache/ms-playwright
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome
 
 # Unbuffered so an agent sees output from a long-running script as it happens
 # rather than in one lump at exit.
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    UV_CACHE_DIR=/home/${USERNAME}/.cache/uv
+    PYTHONDONTWRITEBYTECODE=1
 
 # ---------------------------------------------------------------------------
 # Nested containers: rootless podman inside the rootless container
@@ -356,6 +360,9 @@ COPY dotfiles/aliases.zsh dotfiles/functions.zsh dotfiles/fzf.zsh \
         /etc/devcontainer/zsh/
 COPY dotfiles/zshrc /etc/skel/.zshrc
 COPY dotfiles/zshrc "/home/${USERNAME}/.zshrc"
+# Single-UID rootless podman (no /etc/subuid) runs the container as UID 0 mapped to
+# the host user, so root needs the same zshrc and login shell as vscode.
+COPY dotfiles/zshrc /root/.zshrc
 
 # System scope, deliberately not ~/.gitconfig: VS Code copies the host's
 # ~/.gitconfig in unless dev.containers.copyGitConfig is false, and at system
@@ -364,7 +371,7 @@ COPY dotfiles/zshrc "/home/${USERNAME}/.zshrc"
 COPY dotfiles/gitconfig /etc/gitconfig
 
 RUN chown "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.zshrc" \
-    && chmod 0644 /etc/gitconfig /etc/skel/.zshrc /etc/devcontainer/zsh/*.zsh
+    && chmod 0644 /etc/gitconfig /etc/skel/.zshrc /root/.zshrc /etc/devcontainer/zsh/*.zsh
 
 # The upstream image leaves the user's login shell as bash, so a plain
 # `podman exec -it <container>` would land in bash and load none of the above.
@@ -374,6 +381,7 @@ RUN chown "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.zshrc" \
 # bash gets the shared history location too, for the odd `podman exec` that lands
 # in it. The zsh config sets its own HISTFILE.
 RUN chsh -s /bin/zsh "${USERNAME}" \
+    && chsh -s /bin/zsh root \
     && printf '\n# dev container: history on the /commandhistory volume\nexport HISTFILE=/commandhistory/.bash_history\nexport PROMPT_COMMAND="history -a"\n' \
         >> /etc/bash.bashrc
 
@@ -414,7 +422,7 @@ RUN printf '%s\n' \
 # ---------------------------------------------------------------------------
 # Created and chowned up front so podman seeds the named volumes with the right
 # ownership. Without this the volumes come up owned by root and the container user
-# cannot write to them.
+# cannot write to them. The /root/* counterparts exist for the single-uid template.
 RUN mkdir -p \
         "/home/${USERNAME}/.claude" \
         "/home/${USERNAME}/.copilot" \
@@ -422,6 +430,11 @@ RUN mkdir -p \
         "/home/${USERNAME}/.local/share/uv" \
         "/home/${USERNAME}/.local/share/hatch" \
         "/home/${USERNAME}/.local/share/containers" \
+        /root/.claude \
+        /root/.copilot \
+        /root/.cache \
+        /root/.local/share/uv \
+        /root/.local/share/hatch \
         /commandhistory \
         /workspace \
     && touch /commandhistory/.zsh_history /commandhistory/.bash_history \

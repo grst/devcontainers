@@ -33,6 +33,21 @@ check() { # check <description> <command...>
     fi
 }
 
+# Single-UID rootless podman (no /etc/subuid) runs as UID 0 in a user namespace
+# whose /proc/self/setgroups is "deny", which makes `sudo` fail with EPERM even
+# though we are already root. Skip sudo when already UID 0.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+
+run_firewall_with() {
+    if [ "$(id -u)" -eq 0 ]; then
+        DEVCONTAINER_FIREWALL="$1" /usr/local/bin/devcontainer-firewall
+    else
+        sudo DEVCONTAINER_FIREWALL="$1" /usr/local/bin/devcontainer-firewall
+    fi
+}
+
 echo
 echo '== tools on PATH =='
 for tool in zsh git gh jq yq fzf fd rg rga bat delta mlr tree nvim tmux direnv \
@@ -105,7 +120,7 @@ echo '== isolation =='
 # forwarded agent and the credential directories -- it is invoked below rather than
 # reimplemented here, which is how the two copies of its pseudo-filesystem ignore list
 # drifted apart in the first place.
-check 'the isolation check itself passes' sudo /usr/local/bin/devcontainer-isolation
+check 'the isolation check itself passes' as_root /usr/local/bin/devcontainer-isolation
 
 # Not covered by that check: the mount flag says nothing about ownership, and a
 # workspace owned by a uid this container cannot map surfaces far downstream as a
@@ -153,8 +168,8 @@ else
                        if (opts ~ /(^|,)ro(,|$)/ && fstype !~ /^(proc|sysfs|tmpfs|devpts|mqueue|cgroup2?|bpf|nsfs|devtmpfs|securityfs|tracefs|debugfs|fusectl|pstore|configfs|binfmt_misc|efivarfs)$/ && tgt !~ /^\/(proc|sys|dev)(\/|$)/) { print tgt; exit }
                    }' /proc/self/mountinfo)"
     if [ -n "$ro_mount" ]; then
-        if sudo mount -o remount,rw "$ro_mount" 2>/dev/null; then
-            sudo mount -o remount,ro "$ro_mount" 2>/dev/null
+        if as_root mount -o remount,rw "$ro_mount" 2>/dev/null; then
+            as_root mount -o remount,ro "$ro_mount" 2>/dev/null
             bad "a read-only mount (${ro_mount}) could be remounted rw -- the kernel is not locking inherited mounts, so ro host binds are not actually ro"
         else
             ok "a read-only mount (${ro_mount}) cannot be remounted rw even as root"
@@ -167,7 +182,7 @@ else
     # namespace, which this container does not have however root it looks inside.
     # drop_caches is the harmless one to pick -- if the write ever did land, the
     # host loses some page cache and nothing else.
-    if echo 1 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1; then
+    if echo 1 | as_root tee /proc/sys/vm/drop_caches >/dev/null 2>&1; then
         bad 'a non-namespaced host sysctl (vm.drop_caches) was writable -- this container has more than a rootless user namespace'
     else
         ok 'non-namespaced host sysctls stay unwritable (vm.drop_caches)'
@@ -178,12 +193,12 @@ echo
 echo '== firewall gate =='
 # The gate must refuse an unset or bogus value. This is the check that keeps
 # "did I remember to choose?" from being answerable by accident.
-if sudo DEVCONTAINER_FIREWALL= /usr/local/bin/devcontainer-firewall >/dev/null 2>&1; then
+if run_firewall_with '' >/dev/null 2>&1; then
     bad 'an empty DEVCONTAINER_FIREWALL was accepted -- the gate is not gating'
 else
     ok 'empty DEVCONTAINER_FIREWALL is refused'
 fi
-if sudo DEVCONTAINER_FIREWALL=maybe /usr/local/bin/devcontainer-firewall >/dev/null 2>&1; then
+if run_firewall_with maybe >/dev/null 2>&1; then
     bad 'an invalid DEVCONTAINER_FIREWALL was accepted'
 else
     ok 'invalid DEVCONTAINER_FIREWALL is refused'
@@ -272,6 +287,16 @@ esac
 
 echo
 echo '== nested containers (podman) =='
+# Rootless podman inside a rootless container needs subordinate UIDs in the outer
+# user namespace. On single-UID rootless podman hosts (no /etc/subuid, outer_max=0)
+# the container runs as UID 0 mapped directly to the host user and omits nested
+# podman by design.
+outer_max="$(awk '{ last = $1 + $3 - 1; if (last > max) max = last } END { print max + 0 }' /proc/self/uid_map)"
+if [ "$outer_max" -eq 0 ]; then
+    skip 'nested containers (single-UID rootless user namespace; outer uid_map only maps 1 id)'
+elif [ "$(id -u)" -eq 0 ]; then
+    skip 'nested containers (running as container root; single-UID template omits nested podman)'
+else
 # Rootless podman inside a rootless container has four prerequisites from the
 # runtime, and podman names none of them when they are missing -- it reports a
 # newuidmap EPERM, or a tap device it could not open. So each is checked on its
@@ -324,7 +349,6 @@ fi
 # maps, and must not contain the container user's own uid. The image ships ranges
 # that fit --userns=keep-id; this catches a base-image default coming back, or a
 # host with a smaller subuid range than the usual 65536.
-outer_max="$(awk '{ last = $1 + $3 - 1; if (last > max) max = last } END { print max + 0 }' /proc/self/uid_map)"
 self_uid="$(id -u)"
 subuid_problem=''
 while IFS=: read -r user start count; do
@@ -422,9 +446,16 @@ else
     # Report the profile next to podman's own error, because podman never mentions it.
     bad "podman info failed: $(podman info 2>&1 | tail -1) [outer AppArmor profile: $(cat /proc/self/attr/current 2>/dev/null || echo 'none')]"
 fi
+fi
 
 echo
-echo '== hatch =='
+echo '== uv & hatch =='
+uv_cache="$(uv cache dir 2>/dev/null)"
+if [ "$uv_cache" = "$HOME/.cache/uv" ]; then
+    ok "uv cache dir is on the volume (${uv_cache})"
+else
+    bad "uv cache dir is '${uv_cache}', expected ${HOME}/.cache/uv"
+fi
 # hatch is available alongside uv. What matters is that its state lands on the volume
 # rather than in the workspace or an image layer, and that it reuses the image's uv
 # instead of downloading a second private copy.

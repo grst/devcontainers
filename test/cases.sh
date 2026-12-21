@@ -112,5 +112,36 @@ else
 fi
 
 echo
+echo '== single-uid (container root, no sudo) isolation and gate checks =='
+# In the python-single-uid template, postStartCommand invokes the checks directly as
+# UID 0 without sudo (single-UID user namespaces set /proc/self/setgroups=deny).
+# Verify ~ in mount-allowlist.txt expands to /root and enforcement still holds.
+run_root_case() {
+    local expect="$1" check="$2" desc="$3" got
+    shift 3
+
+    if "$ENGINE" run --rm --user root "$@" "$IMAGE" \
+        "/usr/local/bin/devcontainer-${check}" >"$log" 2>&1
+    then got=ok; else got=refuse; fi
+
+    if [ "$got" = "$expect" ]; then
+        printf '  \033[32mok\033[0m    %s\n' "$desc"
+        pass=$(( pass + 1 ))
+    else
+        printf '  \033[31mFAIL\033[0m  %s (expected %s, got %s)\n' "$desc" "$expect" "$got"
+        sed 's/^/        | /' "$log"
+        fail=$(( fail + 1 ))
+    fi
+}
+
+run_root_case ok     isolation 'as root without sudo: /root/.agents:ro is accepted' \
+    -v "$WORKSPACE" -v "${REPO}/test:/root/.agents:ro"
+run_root_case refuse isolation 'as root without sudo: /root/.agents mounted rw is refused' \
+    -v "$WORKSPACE" -v "${REPO}/test:/root/.agents"
+run_root_case refuse isolation 'as root without sudo: an unexpected writable bind mount is refused' \
+    -v "$WORKSPACE" -v "${REPO}/test:/mnt/host-escape"
+run_root_case refuse firewall  'as root without sudo: unset DEVCONTAINER_FIREWALL is refused'
+
+echo
 echo "== ${pass} passed, ${fail} failed =="
 [ "$fail" -eq 0 ]
