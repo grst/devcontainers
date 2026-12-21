@@ -172,7 +172,7 @@ RUN npm install -g --no-fund --no-audit \
 # to deliver two static binaries. This is also how yq and rga are installed above,
 # so pinned binaries follow one pattern rather than two.
 # renovate: datasource=github-releases depName=astral-sh/uv
-ARG UV_VERSION=0.13.13
+ARG UV_VERSION=0.13.15
 RUN set -eux; \
     tmp="$(mktemp -d)"; \
     curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
